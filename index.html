@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nūr, letters of light</title>
+<meta name="claude:search" content="A Quran ayah of the day website set in a quiet 3D sky. A gold gate opens over a mirror sea, a sealed emerald envelope is opened, and a letter unfolds with the ayah in Uthmani calligraphy, its English translation, tafseer and recitation. Visitors can browse sixty-four ayat across eight themes and save favourites. Also: daily Quran verse, Islamic calligraphy, interactive mushaf card.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#060d1f">
+<link rel="preload" href="fonts/UthmanicHafs1Ver18.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/AlbertSans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/ElMessiri-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body data-view="boot">
+<canvas id="realm" aria-hidden="true"></canvas>
+
+<section id="gate" aria-label="Entrance">
+  <p class="gate-ar" lang="ar" dir="rtl" id="gate-ar">ٱدۡخُلُوهَا بِسَلَٰمٍ ءَامِنِينَ</p>
+  <p class="gate-en">Enter it in peace, safe and secure. <span>Quran 15:46</span></p>
+  <div class="gate-act">
+    <div id="boot" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><i></i><span></span></div>
+    <button id="enter" data-lines class="btn">Enter</button>
+    <button id="enter-quiet" data-lines class="ghost">Enter without sound</button>
+    <p id="still" hidden>Your device is set to reduce motion.</p>
+  </div>
+</section>
+
+<header id="bar">
+  <button id="home" class="mark" aria-label="Nūr, back to the ayah of the day">Nūr</button>
+  <nav aria-label="Main">
+    <button id="to-skies">Themes</button>
+    <button id="to-kept">Saved<span id="kept-n"></span></button>
+    <button id="to-about">Sources</button>
+    <button id="sound" class="icon" aria-pressed="false" aria-label="Background sound"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.2L12 18.5v-13L7.2 9.5z"/><path class="on" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path class="off" d="M15.8 9.8l4.4 4.4M20.2 9.8l-4.4 4.4"/></svg></button>
+  </nav>
+</header>
+
+<main>
+  <h1 class="sr">Nūr, an ayah of the Quran each day</h1>
+  <button id="env-hit" aria-label="Open the ayah of the day"></button>
+  <section id="stage" aria-label="Ayah of the day">
+    <p id="date"><span id="d1"></span><span id="d2"></span></p>
+    <button id="open" data-lines class="btn">Open the ayah of the day</button>
+    <button id="another" data-lines class="ghost">Open another ayah</button>
+  </section>
+
+  <article id="letter" aria-live="polite" hidden>
+    <div class="page night" id="night">
+      <h2 class="surah" id="surah"></h2>
+      <div class="ayah-box" id="ayah-box" tabindex="-1"><p class="ayah" id="ayah" lang="ar" dir="rtl"></p></div>
+      <p class="ref" id="ref"></p>
+    </div>
+    <div class="page pearl" id="pearl">
+      <div class="scroll" id="scroll" tabindex="0" aria-label="Translation and tafseer">
+        <h3>Translation</h3>
+        <p class="tr" id="tr"></p>
+        <h3 class="next">Tafseer</h3>
+        <div class="taf" id="taf"></div>
+        <p class="src">Translation by Saheeh International. Tafseer from Al-Mukhtasar in Interpreting the Noble Quran.</p>
+        <a class="more" id="ibn" target="_blank" rel="noopener">Read Ibn Kathir on this ayah</a>
+      </div>
+    </div>
+  </article>
+  <div id="acts" class="dock" role="group" aria-label="This ayah">
+    <button id="listen" data-lines><svg viewBox="0 0 24 24" aria-hidden="true"><path class="p" d="M8 5.6v12.8l10.4-6.4z"/><path class="s" d="M8.5 6v12M15.5 6v12"/></svg><span>Listen</span></button>
+    <button id="keep" data-lines aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5h10v15.2l-5-3.9-5 3.9z"/></svg><span>Save</span></button>
+    <button id="copy" data-lines><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V7A2.5 2.5 0 0 0 13 4.5H7A2.5 2.5 0 0 0 4.5 7v6A2.5 2.5 0 0 0 7 15.5h1.5"/></svg><span>Copy</span></button>
+    <button id="next" data-lines><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span>Next ayah</span></button>
+    <button id="close" data-lines><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg><span>Close</span></button>
+  </div>
+
+  <section id="skies" aria-label="Themes" hidden>
+    <div id="nodes"></div>
+    <div id="heart">
+      <p class="t-ar" id="t-ar" lang="ar" dir="rtl"></p>
+      <h2 id="t-name"></h2>
+      <p id="t-line"></p>
+      <button id="t-open" data-lines class="btn small" hidden>Open this ayah</button>
+    </div>
+    <button id="sky-prev" data-lines class="step" aria-label="Previous theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg></button>
+    <button id="sky-next" data-lines class="step" aria-label="Next theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.5L16 12l-6.5 6.5"/></svg></button>
+    <div id="themes" class="dock" role="tablist" aria-label="Themes"></div>
+  </section>
+  <button id="skip" class="ghost">Skip</button>
+</main>
+
+<div id="veil" aria-hidden="true"></div>
+<dialog id="kept" aria-labelledby="kept-h"><form method="dialog"><button aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button></form><h2 id="kept-h">Saved ayat</h2><p id="kept-empty">Nothing saved yet. Open an ayah and choose Save, and it will stay here on this device.</p><ul id="kept-list"></ul></dialog>
+<dialog id="about" aria-labelledby="about-h"><form method="dialog"><button aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button></form><h2 id="about-h">Sources</h2><p id="less" hidden>Full animation is on for this device. <button type="button">Use less motion</button></p>
+  <dl><dt>Arabic text</dt><dd>Uthmani script, Hafs an Asim, set in the KFGQPC Uthmanic Hafs typeface of the King Fahd Quran Complex.</dd>
+  <dt>Translation</dt><dd>Saheeh International. Words in square brackets are the translators’ own clarifications.</dd>
+  <dt>Tafseer</dt><dd>Al-Mukhtasar in Interpreting the Noble Quran, Tafsir Center for Quranic Studies. Every ayah also links to Ibn Kathir for a longer reading.</dd>
+  <dt>Recitation</dt><dd>Saad al-Ghamidi.</dd>
+  <dt>Scenery</dt><dd>Imagination and ornament. It is not a picture of Paradise, which no eye has seen.</dd></dl></dialog>
+<p id="toast" role="status"></p>
+<noscript><p class="nojs">Nūr needs JavaScript to open its letters.</p></noscript>
+<script src="vendor/gsap.min.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
