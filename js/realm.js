@@ -5,18 +5,21 @@ import { THRESHOLD } from './skies.js';
 
 const lin = h => new T.Color(h).convertSRGBToLinear ? new T.Color().setStyle(h, T.SRGBColorSpace) : new T.Color(h);
 const lerp = (a, b, k) => a + (b - a) * k, clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), smooth = (a, b, x) => { x = clamp((x - a) / (b - a)); return x * x * (3 - 2 * x); };
+// scenery, then envelope and letter, each as a share of the screen's own pixels. The picture itself is always finished at full size
+const LEVELS = [[.42, .6], [.5, .72], [.6, .85], [.7, 1], [.8, 1], [.9, 1], [1, 1]];
 const COLS = ['uZen', 'uMid', 'uHor', 'uSun', 'uSea', 'uCBack', 'uCTop', 'uCLow'];
 
 export class Realm {
   constructor(canvas, img, { lite = false } = {}) {
     this.lite = lite; this.canvas = canvas;
     const r = this.r = new T.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance', stencil: false, depth: false });
-    r.outputColorSpace = T.LinearSRGBColorSpace; r.toneMapping = T.NoToneMapping; r.autoClear = false; r.info.autoReset = true;
-    this.scale = .88; this.maxDpr = 1.5;
+    r.outputColorSpace = T.LinearSRGBColorSpace; r.toneMapping = T.NoToneMapping; r.autoClear = false; r.debug.checkShaderErrors = false;
+    this.level = lite ? 4 : 5; // how finely the scene is drawn. main.js moves it to suit the device
     const v3 = () => new T.Vector3();
     // uniforms shared by every material
     this.u = { uTime: { value: 0 }, uClip: { value: -99 }, uVoice: { value: 0 }, uWake: { value: 1 }, uSunDir: { value: new T.Vector3(0, .06, -1).normalize() }, uLamp: { value: new T.Vector3(-3, 6, 9) }, uLampCol: { value: new T.Vector3(1, .80, .52) }, uCam: { value: v3() }, uPx: { value: 800 }, uPtr: { value: new T.Vector4(0, -50, 0, 0) } };
     for (const c of COLS) this.u[c] = { value: v3() };
+    this.bakeNoise(); canvas.addEventListener('webglcontextrestored', () => this.bakeNoise());
     // the live, animated state. main.js moves these with gsap
     this.s = { x: 0, y: 2.35, z: 48.5, ty: 3.35, yaw: 0, pitch: 0, sway: 1, wake: .30, focus: 0, bloom: .15, ray: .55, flash: 0, exp: .94, vig: .42, stars: .2, veil: .5,
       door: 0, doorGlow: 1, sun: 1, sunLit: .35, sunDraw: 1, envY: 0, envX: 0, envZ: 0, envS: 1, envRY: 0, envRX: 0, envFade: 1, flap: 0, curl: 0, open: 0, hot: 0, burn: 0, glow: .4, sheen: -2, 
@@ -29,6 +32,12 @@ export class Realm {
     this.mouse = new T.Vector3();
     this.buildWorld(); this.buildEnvelope(); this.buildLetter(); this.buildChart(); this.buildPost();
     this.mood = null; this.resize();
+  }
+  bakeNoise() {
+    const r = this.r, scene = new T.Scene(), cam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1), m = new T.ShaderMaterial({ vertexShader: G.FS, fragmentShader: G.BAKE, uniforms: { uSum: { value: 0 } }, depthTest: false, depthWrite: false, blending: T.NoBlending }), q = new T.Mesh(new T.PlaneGeometry(2, 2), m); q.frustumCulled = false; scene.add(q);
+    const draw = (sum, n, o) => { const t = new T.WebGLRenderTarget(n, n, { type: T.HalfFloatType, format: T.RGBAFormat, depthBuffer: false, ...o }); m.uniforms.uSum.value = sum; r.setRenderTarget(t); r.render(scene, cam); r.setRenderTarget(null); return t.texture; };
+    this.u.tNoise = { value: draw(0, 256, { minFilter: T.NearestFilter, magFilter: T.NearestFilter }) }; this.u.tFbm = { value: draw(1, 1024, { minFilter: T.LinearFilter, magFilter: T.LinearFilter, wrapS: T.MirroredRepeatWrapping, wrapT: T.MirroredRepeatWrapping }) };
+    m.dispose(); q.geometry.dispose();
   }
   mkTex(i, k) {
     const t = new T.Texture(i); t.colorSpace = T.NoColorSpace; t.generateMipmaps = true; t.minFilter = T.LinearMipmapLinearFilter; t.magFilter = T.LinearFilter; t.anisotropy = this.lite ? 2 : 6; t.premultiplyAlpha = false;
@@ -44,7 +53,7 @@ export class Realm {
   /* ================= world ================= */
   buildWorld() {
     const W = this.world, X = this.tex, rnd = mulberry(7);
-    this.sky = this.add(W, new T.PlaneGeometry(1, 1).constructor && sphere(400), this.mat(G.SKY, { uStars: .3, uVeil: .5 }, { depthTest: false, side: T.BackSide }), 0);
+    this.sky = this.add(W, new T.PlaneGeometry(1, 1).constructor && sphere(400), this.mat(G.SKY, { uStars: .3, uVeil: .5 }, { side: T.BackSide }), 1.5); // after the sea, so no sky is painted where water will cover it
     // sea
     this.uRM = new T.Matrix4(); this.seaMat = this.mat(G.SEA, { uRM: this.uRM, tRef: null, uDrop: this.drops, uGlow: .5 }, { depthWrite: true });
     const sg = new T.PlaneGeometry(900, 900); sg.rotateX(-Math.PI / 2); this.sea = this.add(W, sg, this.seaMat, 1);
@@ -148,32 +157,36 @@ export class Realm {
   buildPost() {
     this.fs = new T.Mesh(new T.PlaneGeometry(2, 2)); this.fs.frustumCulled = false; this.fsS = new T.Scene(); this.fsS.add(this.fs); this.oc = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     const p = (f, un) => new T.ShaderMaterial({ vertexShader: G.FS, fragmentShader: f, uniforms: Object.fromEntries(Object.entries(un).map(([k, v]) => [k, { value: v }])), depthTest: false, depthWrite: false, blending: T.NoBlending });
-    const v2 = () => new T.Vector2(); this.pDown = p(G.DOWN, { tA: null, uPx: v2(), uKnee: 0 }); this.pUp = p(G.UP, { tA: null, tB: null, uPx: v2(), uMix: 1 }); this.pRay = p(G.RAYS, { tA: null, uC: v2(), uLen: .5, uFirst: 1, uAsp: 1.6 }); this.pMerge = p(G.MERGE, { tW: null, tF: null });
-    this.pFinal = p(G.FINAL, { tW: null, tF: null, tBloom: null, tRays: null, tBlur: null, uFocus: 0, uBloom: .15, uRay: .6, uTime: 0, uFlash: 0, uFlashCol: this.flashCol, uExp: 1, uVig: .4, uRes: v2() });
+    const v2 = () => new T.Vector2(); this.pDown = p(G.DOWN, { tA: null, uPx: v2(), uKnee: 0 }); this.pUp = p(G.UP, { tA: null, tB: null, uPx: v2(), uMix: 1 }); this.pRay = p(G.RAYS, { tA: null, uC: v2(), uLen: .5, uFirst: 1, uAsp: 1.6 }); this.pMerge = p(G.MERGE, { tW: null, tF: null, uPx: v2() });
+    this.pFinal = p(G.FINAL, { tW: null, tF: null, tBloom: null, tRays: null, tBlur: null, uFocus: 0, uBloom: .15, uRay: .6, uTime: 0, uFlash: 0, uFlashCol: this.flashCol, uExp: 1, uVig: .4, uRes: v2(), uTexel: v2() });
     const rt = (o = {}) => new T.WebGLRenderTarget(4, 4, { type: T.HalfFloatType, format: T.RGBAFormat, minFilter: T.LinearFilter, magFilter: T.LinearFilter, depthBuffer: false, ...o });
-    const ss = this.lite ? 2 : 4; this.rtW = rt({ depthBuffer: true, samples: 2 }); this.rtF = rt({ depthBuffer: true, samples: ss }); this.rtR = rt({ depthBuffer: true }); this.rtM = rt();
+    const ss = this.lite ? 2 : 4; this.rtA = rt({ depthBuffer: true, samples: 2 }); this.rtB = rt({ depthBuffer: true }); this.rtW = this.rtA; this.rtF = rt({ depthBuffer: true, samples: ss }); this.rtR = rt({ depthBuffer: true }); this.rtM = rt();
     this.nb = 6; this.bd = Array.from({ length: 6 }, () => rt()); this.bu = Array.from({ length: 6 }, () => rt()); this.ry = [rt(), rt()]; this.bl = Array.from({ length: 4 }, () => rt()); this.blu = Array.from({ length: 4 }, () => rt());
   }
   // draw everything once behind the loading line, so no shader or texture has to be prepared in the middle of a movement
   async warm() {
-    const s = this.s, keep = { ...s }; this.setMood(THRESHOLD); for (const t of Object.values(this.tex)) { this.r.initTexture(t); await new Promise(f => setTimeout(f)); }
+    const s = this.s, keep = { ...s }; this.setMood(THRESHOLD); for (const t of Object.values(this.tex)) { this.r.initTexture(t); await breath(); }
     Object.assign(s, { page: 1, sparkOn: 1, sparkP: .5, burst: 1, chartI: 1, chart: .5, comet: .5, focus: .5, envFade: 1, open: 1, flap: .5, burn: .5, turn: .5, fly: .5, wake: 1 });
     for (const q of [this.world, this.front]) { q.traverse(o => { o.userData.v0 = o.visible; o.visible = true; }); try { await this.r.compileAsync(q, this.cam); } catch { } q.traverse(o => { o.visible = o.userData.v0; }); }
-    this.cometA = { x: 0, y: 0 }; for (const z of [40, 21, 9]) { s.z = z; this.frame(.016); await new Promise(f => setTimeout(f)); } Object.assign(s, keep); this.mood = null;
+    for (const m of [this.pDown, this.pUp, this.pRay, this.pMerge, this.pFinal]) { this.fs.material = m; try { await this.r.compileAsync(this.fsS, this.oc); } catch { } }
+    this.cometA = { x: 0, y: 0 }; for (const z of [40, 21, 9]) { s.z = z; this.frame(.016); await breath(); } Object.assign(s, keep); this.mood = null;
   }
+  finer(by) { const l = clamp(this.level + by, 0, LEVELS.length - 1); if (l === this.level) return false; this.level = l; this.resize(); return true; }
+  // frames are taking this many milliseconds: go straight to the finest level that should fit
+  ease(ms) { const k = LEVELS[this.level][0]; let l = this.level - 1; const floor = ms > 40 ? 0 : Math.min(l, 3); while (l > floor && ms * (.4 + .6 * (LEVELS[l][0] / k) ** 2) > 15.5) l--; return this.finer(l - this.level); }
   resize() {
-    const w = this.canvas.clientWidth || innerWidth, h = this.canvas.clientHeight || innerHeight, d = Math.min(devicePixelRatio || 1, this.maxDpr) * this.scale; this.W = w; this.H = h; this.asp = w / h;
-    this.r.setPixelRatio(1); const W = Math.max(2, Math.round(w * d)), H = Math.max(2, Math.round(h * d)); this.r.setSize(W, H, false); this.pw = W; this.ph = H;
-    const wd = Math.min(1, (this.lite ? 1.15 : 1.35) / d * Math.min(devicePixelRatio || 1, 1.35)); this.rtW.setSize(Math.round(W * wd), Math.round(H * wd)); this.rtF.setSize(W, H); this.rtR.setSize(Math.round(W * wd * .5), Math.round(H * wd * .5)); this.rtM.setSize(W >> 1, H >> 1);
-    for (let i = 0, a = W >> 1, b = H >> 1; i < 6; i++, a >>= 1, b >>= 1) { this.bd[i].setSize(Math.max(2, a), Math.max(2, b)); this.bu[i].setSize(Math.max(2, a), Math.max(2, b)); }
-    for (let i = 0, a = W >> 1, b = H >> 1; i < 4; i++, a >>= 1, b >>= 1) { this.bl[i].setSize(Math.max(2, a), Math.max(2, b)); this.blu[i].setSize(Math.max(2, a), Math.max(2, b)); } this.ry.forEach(t => t.setSize(W >> 2, H >> 2));
+    const w = this.canvas.clientWidth || innerWidth, h = this.canvas.clientHeight || innerHeight, d = Math.min(devicePixelRatio || 1, 2, Math.sqrt((this.lite ? 2.4e6 : 4.7e6) / (w * h))), [far, near] = LEVELS[this.level]; this.W = w; this.H = h; this.asp = w / h;
+    const at = k => [Math.max(2, Math.round(w * k)), Math.max(2, Math.round(h * k))], wd = Math.min(d, this.lite ? 1.6 : 2) * far;
+    const [W, H] = at(d); this.r.setPixelRatio(1); this.r.setSize(W, H, false); this.pw = W; this.ph = H; this.rtA.setSize(...at(wd)); this.rtB.setSize(...at(wd)); this.rtF.setSize(...at(d * near)); this.rtR.setSize(...at(Math.min(wd * .5, .75)));
+    // glow and blur are gathered at a size of their own, so they spread equally far on every screen
+    const half = Math.min(d, .92) * .5; this.rtM.setSize(...at(half)); for (let i = 0; i < 6; i++) for (const t of [this.bd[i], this.bu[i], ...(i < 4 ? [this.bl[i], this.blu[i]] : [])]) t.setSize(...at(half / 2 ** i)); this.ry.forEach(t => t.setSize(...at(half / 2)));
     // portrait screens get a taller lens and a narrower world
     const k = this.k = clamp((this.asp - .46) / (1.5 - .46)); this.fov = lerp(52, 40, k); this.cam.fov = this.fov; this.cam.aspect = this.asp; this.cam.updateProjectionMatrix();
     this.narrow = lerp(.40, 1, k); this.stageZ = lerp(10.6, 9.3, k); this.envFit = Math.min(1.12, (this.asp * Math.tan(this.fov * Math.PI / 360) * 2 * this.stageZ) * .80 / 3);
     this.isles.forEach(m => { m.position.x = m.userData.x * lerp(.36, 1, k); const s = m.userData.w * lerp(.62, 1, k); m.scale.set(s, s, 1); m.position.y = m.userData.y + lerp(3.2, 0, k); });
     this.hero.scale.set(lerp(.50, 1, k), lerp(.80, 1, k), 1); this.sun.scale.setScalar(lerp(.74, 1, k)); this.sunGlow.scale.setScalar(15 * lerp(.74, 1, k));
     for (const c of this.clouds) { const A = c.geometry.attributes.aA, B = c.userData.base; for (let i = 0; i < A.count; i++) { A.array[i * 4] = B[i * 4] * lerp(.58, 1, k); } A.needsUpdate = true; }
-    this.pFinal.uniforms.uRes.value.set(W, H); this.u.uPx.value = H / (2 * Math.tan(this.fov * Math.PI / 360));
+    this.pFinal.uniforms.uRes.value.set(W, H); this.pFinal.uniforms.uTexel.value.set(1 / this.rtA.width, 1 / this.rtA.height); this.pMerge.uniforms.uPx.value.set(.25 / this.rtM.width, .25 / this.rtM.height);
   }
   /* ---------- mood ---------- */
   static palette(m) { const o = {}; for (const c of COLS) o[c] = lin(m[c]).multiplyScalar(m.k?.[c] ?? 1); o.stars = m.stars; o.veil = m.veil; return o; }
@@ -251,7 +264,9 @@ export class Realm {
 
   pass(m, to) { this.fs.material = m; this.r.setRenderTarget(to); this.r.render(this.fsS, this.oc); }
   render(t) {
-    const r = this.r, c = this.cam, s = this.s, u = this.u;
+    const r = this.r, c = this.cam, s = this.s, u = this.u, dot = t => { u.uPx.value = t.height / (2 * Math.tan(this.fov * Math.PI / 360)); };
+    // only the arches have edges that need smoothing. Past the last of them the sea and sky go without, and are drawn finer instead
+    const W = this.rtW = c.position.z > 11.5 ? this.rtA : this.rtB; 
     // reflection: the same world seen from beneath the glass
     const m = this.mcam; m.projectionMatrix.copy(c.projectionMatrix); m.projectionMatrixInverse.copy(c.projectionMatrixInverse); const F = new T.Matrix4().makeScale(1, -1, 1); m.matrixWorld.copy(F).multiply(c.matrixWorld).multiply(F); m.matrixWorldInverse.copy(m.matrixWorld).invert(); m.matrixWorldAutoUpdate = false;
     this.uRM.set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1).multiply(m.projectionMatrix).multiply(m.matrixWorldInverse);
@@ -259,20 +274,22 @@ export class Realm {
     this.sea.visible = false; u.uClip.value = .0; const dv = this.dust.visible, pv = this.petals.visible; this.dust.visible = this.petals.visible = false; r.setClearColor(0x000000, 0); r.setRenderTarget(this.rtR); r.clear(); r.render(this.world, m); 
     { const l = this.letter.visible, sp = this.spark.visible, ch = this.chart.visible; this.letter.visible = this.spark.visible = this.chart.visible = false; if (s.envFade > .01) r.render(this.front, m); this.letter.visible = l; this.spark.visible = sp; this.chart.visible = ch; }
     this.sea.visible = true; u.uClip.value = -99; this.dust.visible = dv; this.petals.visible = pv; this.seaMat.uniforms.tRef.value = this.rtR.texture;
-    r.setRenderTarget(this.rtW); r.clear(); r.render(this.world, c); }
-    r.setRenderTarget(this.rtF); r.clear(); r.render(this.front, c);
+    dot(W); r.setRenderTarget(W); r.clear(); r.render(this.world, c); }
+    const near = this.env.visible || this.letter.visible || this.spark.visible || this.chart.visible || this.comet.visible, none = this.none ||= new T.DataTexture(new Uint8Array(4), 1, 1); if (!none.version) none.needsUpdate = true;
+    if (near) { dot(this.rtF); r.setRenderTarget(this.rtF); r.clear(); r.render(this.front, c); } const front = near ? this.rtF.texture : none;
     // gather light
-    const D = this.pDown.uniforms, Up = this.pUp.uniforms, M = this.pMerge.uniforms; M.tW.value = this.rtW.texture; M.tF.value = this.rtF.texture; this.pass(this.pMerge, this.rtM);
+    const D = this.pDown.uniforms, Up = this.pUp.uniforms, M = this.pMerge.uniforms; M.tW.value = this.rtW.texture; M.tF.value = front; this.pass(this.pMerge, this.rtM);
     let src = this.rtM; for (let i = 0; i < 6; i++) { D.tA.value = src.texture; D.uPx.value.set(1 / src.width, 1 / src.height); D.uKnee.value = i === 0 ? .95 : 0; this.pass(this.pDown, this.bd[i]); src = this.bd[i]; }
     src = this.bd[5]; for (let i = 4; i >= 0; i--) { Up.tA.value = src.texture; Up.tB.value = this.bd[i].texture; Up.uPx.value.set(1 / src.width, 1 / src.height); Up.uMix.value = 1.05; this.pass(this.pUp, this.bu[i]); src = this.bu[i]; }
     const R = this.pRay.uniforms, sp = this.project(c.position.clone().addScaledVector(new T.Vector3(0, 4.05, -16).sub(c.position), 1)); R.uC.value.set(sp.x / this.W, 1 - sp.y / this.H); R.uAsp.value = this.asp; const face = clamp(1 - Math.abs(s.pitch) * 1.4);
     R.tA.value = this.bd[1].texture; R.uLen.value = .30; R.uFirst.value = 1; this.pass(this.pRay, this.ry[0]); R.tA.value = this.ry[0].texture; R.uLen.value = .62; R.uFirst.value = 0; this.pass(this.pRay, this.ry[1]);
-    const Q = this.pFinal.uniforms; if (s.focus > .003) { src = this.rtW; for (let i = 0; i < 4; i++) { D.tA.value = src.texture; D.uPx.value.set(1 / src.width, 1 / src.height); D.uKnee.value = 0; this.pass(this.pDown, this.bl[i]); src = this.bl[i]; } for (let i = 2; i >= 0; i--) { Up.tA.value = src.texture; Up.tB.value = this.bl[3].texture; Up.uPx.value.set(1 / src.width, 1 / src.height); Up.uMix.value = 1; this.pUp.uniforms.tB.value = this.black ||= new T.DataTexture(new Uint8Array(4), 1, 1); this.black.needsUpdate ||= false; this.pass(this.pUp, this.blu[i]); src = this.blu[i]; } }
-    Q.tW.value = this.rtW.texture; Q.tF.value = this.rtF.texture; Q.tBloom.value = this.bu[0].texture; Q.tRays.value = this.ry[1].texture; Q.tBlur.value = this.blu[0].texture; Q.uFocus.value = s.focus; Q.uBloom.value = s.bloom; Q.uRay.value = s.ray * face; Q.uTime.value = t; Q.uFlash.value = s.flash; Q.uExp.value = s.exp; Q.uVig.value = s.vig; this.pass(this.pFinal, null);
+    const Q = this.pFinal.uniforms; if (s.focus > .003) { src = this.rtW; for (let i = 0; i < 4; i++) { D.tA.value = src.texture; D.uPx.value.set(1 / src.width, 1 / src.height); D.uKnee.value = 0; this.pass(this.pDown, this.bl[i]); src = this.bl[i]; } for (let i = 2; i >= 0; i--) { Up.tA.value = src.texture; Up.tB.value = this.bl[3].texture; Up.uPx.value.set(1 / src.width, 1 / src.height); Up.uMix.value = 1; Up.tB.value = none; this.pass(this.pUp, this.blu[i]); src = this.blu[i]; } }
+    Q.tW.value = this.rtW.texture; Q.tF.value = front; Q.tBloom.value = this.bu[0].texture; Q.tRays.value = this.ry[1].texture; Q.tBlur.value = this.blu[0].texture; Q.uFocus.value = s.focus; Q.uBloom.value = s.bloom; Q.uRay.value = s.ray * face; Q.uTime.value = t; Q.uFlash.value = s.flash; Q.uExp.value = s.exp; Q.uVig.value = s.vig; this.pass(this.pFinal, null);
   }
 }
 
 /* helpers */
+const breath = () => new Promise(f => document.hidden ? setTimeout(f) : requestAnimationFrame(() => setTimeout(f))); // lets the loading screen draw between two pieces of work
 function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 function inst(g, P, n) { const q = new T.InstancedBufferGeometry(); for (const k in g.attributes) q.setAttribute(k, g.attributes[k]); if (g.index) q.setIndex(g.index); q.instanceCount = n; q.setAttribute('aP', new T.InstancedBufferAttribute(P, 4)); return q; }
 function sphere(r) { const p = []; for (let i = 0; i <= 16; i++) { const a = Math.PI * i / 16; p.push(new T.Vector2(Math.max(1e-4, Math.sin(a) * r), -Math.cos(a) * r)); } return new T.LatheGeometry(p, 32); }

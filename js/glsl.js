@@ -3,12 +3,14 @@ export const COMMON = /* glsl */`
 precision highp float;
 uniform float uTime, uClip, uVoice, uWake;
 uniform vec3 uZen, uMid, uHor, uSun, uSea, uCBack, uCTop, uCLow, uSunDir, uLamp, uLampCol;
+uniform highp sampler2D tNoise, tFbm;
 #define TAU 6.2831853
 float h11(float p){p=fract(p*.1031);p*=p+33.33;p*=p+p;return fract(p);}
 float h21(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 vec3 h32(vec2 p){vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));q+=dot(q,q.yxz+33.33);return fract((q.xxy+q.yzz)*q.zyx);}
-float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
-float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<5;i++){s+=a*vn(p);p=mat2(1.6,1.2,-1.2,1.6)*p+7.1;a*=.5;}return s;}
+// noise is worked out once, in BAKE below, and looked up from then on: the same values at a fraction of the work
+float vn(vec2 p){vec2 i=floor(p),f=p-i;f=f*f*f*(f*(f*6.-15.)+10.);vec4 k=texelFetch(tNoise,ivec2(i)&255,0);return mix(mix(k.x,k.y,f.x),mix(k.z,k.w,f.x),f.y);}
+float fbm(vec2 p){return textureLod(tFbm,p/32.+.5,0.).r;}
 vec3 env(vec3 d,float r){
   float h=d.y;
   vec3 c=mix(uHor,uMid,smoothstep(0.,.34+r*.2,h));c=mix(c,uZen,smoothstep(.16,.95,h));
@@ -40,6 +42,14 @@ float glint(vec2 uv,vec3 H,float scale,float dens){
 }
 void clipSea(vec3 w){if(w.y<uClip)discard;}
 `;
+// the four corners of every noise cell, and five layers of that noise summed over a field 32 cells wide
+export const BAKE = /* glsl */`precision highp float;varying vec2 vUv;uniform float uSum;
+float h21(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float w(vec2 i){return h21(mod(i+128.,256.)-128.);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
+void main(){
+  if(uSum<.5){vec2 i=floor(gl_FragCoord.xy);gl_FragColor=vec4(w(i),w(i+vec2(1,0)),w(i+vec2(0,1)),w(i+vec2(1,1)));return;}
+  vec2 p=(vUv-.5)*32.;float a=.5,s=0.;for(int i=0;i<5;i++){s+=a*vn(p);p=mat2(1.6,1.2,-1.2,1.6)*p+7.1;a*=.5;}gl_FragColor=vec4(s,0.,0.,1.);}`;
 export const FS = /* glsl */`varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`;
 
 export const SKY = {
@@ -90,7 +100,9 @@ export const CLOUD = {
 export const ISLE = {
   v: /* glsl */`varying vec2 vUv;varying vec3 vW;void main(){vUv=uv;vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`,
   f: COMMON + /* glsl */`uniform sampler2D tMap;uniform float uHaze,uFlip;varying vec2 vUv;varying vec3 vW;
-  void main(){clipSea(vW);vec2 u=vUv;if(uFlip>.5)u.x=1.-u.x;vec4 s=texture2D(tMap,u);if(s.a<.01)discard;
+  void main(){clipSea(vW);vec2 u=vUv;if(uFlip>.5)u.x=1.-u.x;vec4 s=texture2D(tMap,u,-.5);if(s.a<.01)discard;
+    // carved edges and leaves are lifted a touch against their own blur, so the gardens stay clear at a distance
+    vec4 far=texture2D(tMap,u,2.);s.rgb=clamp(s.rgb+(s.rgb-far.rgb)*.42*smoothstep(.7,1.,far.a),0.,1.);
     vec3 c=s.rgb*s.rgb;float l=dot(c,vec3(.3,.6,.1));
     c=mix(c,c*c*1.6,.45);
     vec3 lit=mix(uCLow*.75+uZen*.18,uCBack*1.05+uCTop*.22,smoothstep(.02,.62,l));
@@ -129,8 +141,9 @@ export const LEAF = {
   v: /* glsl */`varying vec2 vUv;varying vec3 vW;varying mat3 vT;void main(){vUv=uv;vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vT=mat3(normalize(modelMatrix[0].xyz),normalize(modelMatrix[1].xyz),normalize(modelMatrix[2].xyz));gl_Position=projectionMatrix*viewMatrix*w;}`,
   f: COMMON + /* glsl */`uniform sampler2D tMap;uniform float uMirror,uLit,uAlpha,uDraw,uRad;varying vec2 vUv;varying vec3 vW;varying mat3 vT;
   void main(){clipSea(vW);vec2 u=vUv;float sx=1.;if(uMirror>.5){u.x=abs(u.x*2.-1.);sx=vUv.x<.5?-1.:1.;}
-    vec3 t=texture2D(tMap,u).rgb;if(t.b<.02)discard;
-    vec2 n2=(t.rg*255.-128.)/127.;n2.x*=sx;vec3 N=normalize(vT*normalize(vec3(n2*1.15,sqrt(max(.04,1.-dot(n2,n2))))));
+    vec3 t=texture2D(tMap,u).rgb;if(t.b<.004)discard;
+    // hair-thin gold: its slopes are read a little softer than its outline, so a distant wire is a line and not a row of beads
+    vec2 n2=(texture2D(tMap,u,1.2).rg*255.-128.)/127.;n2.x*=sx;vec3 N=normalize(vT*normalize(vec3(n2*1.15,sqrt(max(.04,1.-dot(n2,n2))))));
     vec3 V=normalize(cameraPosition-vW);vec3 c=gold(N,V,vW,.22);
     // backlight wraps thin strands
     float th=1.-t.b*.5;float sun=pow(max(dot(-V,uSunDir),0.),18.);
@@ -284,22 +297,23 @@ export const PLAIN_V = /* glsl */`varying vec2 vUv;void main(){vUv=uv;gl_Positio
 export const PAGE_V = FGV + /* glsl */`uniform float uCurl;void main(){vUv=uv;vec3 p=position;p.z+=sin(uv.x*3.1416)*uCurl;vec4 w=modelMatrix*vec4(p,1.);vW=w.xyz;mat3 M=mat3(modelMatrix);vec3 T=normalize(M*vec3(1.,0.,0.)),B=normalize(M*vec3(0.,1.,0.));vT=mat3(T,B,cross(T,B));gl_Position=projectionMatrix*viewMatrix*w;}`;
 export const PAGE_F = COMMON + FGV + /* glsl */`uniform sampler2D tCorner,tEdge,tCrown,tMedal;uniform vec2 uSize;uniform float uTile,uKind,uFade,uLight,uSpine,uCrownOn,uHide;uniform vec2 uPtrPx;
   // uKind 0 night page, 1 pearl page (its outer face is the cover)
+  vec2 gx,gy; // how far p moves from one screen pixel to the next. Given to every lookup by hand: left to itself the GPU guesses wrongly along the edge of each piece and leaves a hairline there
   vec4 frame(vec2 p,vec2 S,float K){ // p in px from the top-left; returns normal.xy, mask, band depth in texels
     vec2 s=vec2(1.);vec2 q=p;if(q.x>S.x*.5){q.x=S.x-q.x;s.x=-1.;}if(q.y>S.y*.5){q.y=S.y-q.y;s.y=-1.;}
-    vec2 u=q/K*768.;vec3 t=vec3(.5,.5,0.);vec2 n=vec2(0.);
-    if(u.x<768.&&u.y<768.){t=texture2D(tCorner,vec2(u.x,768.-u.y)/768.).rgb;n=(t.rg*255.-128.)/127.;}
-    else if(u.y<192.&&u.y<u.x){float per=max(1.,floor((S.x*.5/K*768.-768.)/192.+.5));float L=(S.x*.5/K*768.-768.);t=texture2D(tEdge,vec2((u.x-768.)/L*per,1.-u.y/192.)).rgb;n=(t.rg*255.-128.)/127.;}
-    else if(u.x<192.){float L=(S.y*.5/K*768.-768.);float per=max(1.,floor(L/192.+.5));t=texture2D(tEdge,vec2((u.y-768.)/L*per,1.-u.x/192.)).rgb;n=((t.gr*255.-128.)/127.)*-1.;}
+    vec2 u=q/K*768.,a=gx*s/K,b=gy*s/K;vec3 t=vec3(.5,.5,0.);vec2 n=vec2(0.);
+    if(u.x<768.&&u.y<768.){t=textureGrad(tCorner,vec2(u.x,768.-u.y)/768.,a*vec2(1.,-1.),b*vec2(1.,-1.)).rgb;n=(t.rg*255.-128.)/127.;}
+    else if(u.y<192.&&u.y<u.x){float per=max(1.,floor((S.x*.5/K*768.-768.)/192.+.5));float L=(S.x*.5/K*768.-768.);vec2 z=vec2(768./L*per,-4.);t=textureGrad(tEdge,vec2((u.x-768.)/L*per,1.-u.y/192.),a*z,b*z).rgb;n=(t.rg*255.-128.)/127.;}
+    else if(u.x<192.){float L=(S.y*.5/K*768.-768.);float per=max(1.,floor(L/192.+.5));vec2 z=vec2(768./L*per,-4.);t=textureGrad(tEdge,vec2((u.y-768.)/L*per,1.-u.x/192.),a.yx*z,b.yx*z).rgb;n=((t.gr*255.-128.)/127.)*-1.;}
     return vec4(n*s,t.b,min(u.x,u.y));}
   void main(){
-    bool fr=gl_FrontFacing;vec2 S=uSize;vec2 uv=vUv;if(!fr)uv.x=1.-uv.x;vec2 p=vec2(uv.x,1.-uv.y)*S;vec3 V=normalize(cameraPosition-vW);
+    bool fr=gl_FrontFacing;vec2 S=uSize;vec2 uv=vUv;if(!fr)uv.x=1.-uv.x;vec2 p=vec2(uv.x,1.-uv.y)*S;gx=dFdx(p);gy=dFdy(p);vec3 V=normalize(cameraPosition-vW);
     vec4 f=frame(p,S,uTile);vec2 n2=f.xy;float m=f.z;float band=f.w;bool cover=uKind>.5&&!fr;bool dark=uKind<.5||cover;
     if(uKind<.5&&!fr)dark=true;
     float bp=band*uTile/768.,hl=149.*uTile/768.;if(band<153.){m=smoothstep(1.25,.45,abs(bp-hl));n2=vec2(0.);}m=max(m,smoothstep(2.6,1.8,bp));
     // headpiece
-    if(uCrownOn>.5&&fr){float cw=min(S.x*.56,uTile*1.75)*uCrownOn,ch=cw*.5;vec2 c0=vec2(S.x*.5-cw*.5,uTile*(150./768.)-1.);vec2 cu=(p-c0)/vec2(cw,ch);if(cu.x>0.&&cu.x<1.&&cu.y>0.&&cu.y<1.){vec3 t=texture2D(tCrown,vec2(cu.x,cu.y)).rgb;vec2 cn=(t.rg*255.-128.)/127.;cn.y*=-1.;if(t.b>.02){m=max(m,t.b);n2=mix(n2,cn,t.b);}}}
+    if(uCrownOn>.5&&fr){float cw=min(S.x*.56,uTile*1.75)*uCrownOn,ch=cw*.5;vec2 c0=vec2(S.x*.5-cw*.5,uTile*(150./768.)-1.);vec2 cu=(p-c0)/vec2(cw,ch);if(cu.x>0.&&cu.x<1.&&cu.y>0.&&cu.y<1.){vec3 t=textureGrad(tCrown,cu,gx/vec2(cw,ch),gy/vec2(cw,ch)).rgb;vec2 cn=(t.rg*255.-128.)/127.;cn.y*=-1.;if(t.b>.02){m=max(m,t.b);n2=mix(n2,cn,t.b);}}}
     if(uKind>.5&&fr)m=smoothstep(2.6,1.8,bp);
-    float med=0.;if(cover||(!fr&&uKind<.5)){float R=min(S.x,S.y)*.40;vec2 mu=(p-S*.5)/R*.5+.5;if(mu.x>0.&&mu.x<1.&&mu.y>0.&&mu.y<1.){vec3 t=texture2D(tMedal,vec2(mu.x,1.-mu.y)).rgb;if(t.b>m){m=t.b;n2=(t.rg*255.-128.)/127.;}}}
+    float med=0.;if(cover||(!fr&&uKind<.5)){float R=min(S.x,S.y)*.40;vec2 mu=(p-S*.5)/R*.5+.5;if(mu.x>0.&&mu.x<1.&&mu.y>0.&&mu.y<1.){vec2 z=vec2(.5,-.5)/R;vec3 t=textureGrad(tMedal,vec2(mu.x,1.-mu.y),gx*z,gy*z).rgb;if(t.b>m){m=t.b;n2=(t.rg*255.-128.)/127.;}}}
     vec3 T=vT[0],B=vT[1],Nz=vT[2];if(!fr){T=-T;Nz=-Nz;}
     vec3 N=normalize(T*n2.x*1.15+B*n2.y*1.15+Nz*sqrt(max(.05,1.-dot(n2,n2))));
     vec3 L=normalize(uLamp-vW);float at=1./(1.+dot(uLamp-vW,uLamp-vW)*.05);
@@ -365,11 +379,16 @@ export const UP = /* glsl */`precision highp float;varying vec2 vUv;uniform samp
 void main(){vec3 c=vec3(0.);for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){float w=(x==0?2.:1.)*(y==0?2.:1.);c+=texture2D(tA,vUv+vec2(x,y)*uPx).rgb*w;}gl_FragColor=vec4(texture2D(tB,vUv).rgb+c/16.*uMix,1.);}`;
 export const RAYS = /* glsl */`precision highp float;varying vec2 vUv;uniform sampler2D tA;uniform vec2 uC;uniform float uLen,uFirst,uAsp;
 void main(){vec2 d=(uC-vUv)*uLen/10.;vec2 u=vUv;vec3 c=vec3(0.);float w=1.,W=0.;for(int i=0;i<10;i++){vec3 s=texture2D(tA,u).rgb;if(uFirst>.5){vec2 q=(u-uC)*vec2(uAsp,1.);s*=exp(-dot(q,q)*3.2);}c+=s*w;W+=w;w*=.93;u+=d;}gl_FragColor=vec4(c/W,1.);}`;
-export const MERGE = /* glsl */`precision highp float;varying vec2 vUv;uniform sampler2D tW,tF;void main(){vec4 f=texture2D(tF,vUv);gl_FragColor=vec4(texture2D(tW,vUv).rgb*(1.-f.a)+f.rgb,1.);}`;
-export const FINAL = /* glsl */`precision highp float;varying vec2 vUv;uniform sampler2D tW,tF,tBloom,tRays,tBlur;uniform float uFocus,uBloom,uRay,uTime,uFlash,uExp,uVig;uniform vec3 uFlashCol;uniform vec2 uRes;
+export const MERGE = /* glsl */`precision highp float;varying vec2 vUv;uniform sampler2D tW,tF;uniform vec2 uPx;vec3 s(vec2 o){vec2 u=vUv+o*uPx;vec4 f=texture2D(tF,u);return texture2D(tW,u).rgb*(1.-f.a)+f.rgb;}
+void main(){gl_FragColor=vec4((s(vec2(-1.,-1.))+s(vec2(1.,-1.))+s(vec2(-1.,1.))+s(vec2(1.,1.)))*.25,1.);}`;
+export const FINAL = /* glsl */`precision highp float;varying vec2 vUv;uniform sampler2D tW,tF,tBloom,tRays,tBlur;uniform float uFocus,uBloom,uRay,uTime,uFlash,uExp,uVig;uniform vec3 uFlashCol;uniform vec2 uRes,uTexel;
 vec3 aces(vec3 x){mat3 a=mat3(.59719,.07600,.02840,.35458,.90834,.13383,.04823,.01566,.83777),b=mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602);x=a*x;x=(x*(x+.0245786)-.000090537)/(x*(.983729*x+.4329510)+.238081);return clamp(b*x,0.,1.);}
 float h(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
-void main(){vec3 w=texture2D(tW,vUv).rgb;vec4 f=texture2D(tF,vUv);w=mix(w,texture2D(tBlur,vUv).rgb,smoothstep(0.,.5,uFocus));w*=1.-.60*uFocus;
+void main(){vec3 w=texture2D(tW,vUv).rgb;vec4 f=texture2D(tF,vUv);
+ // crisp edges in the scenery: steeper, but never brighter or darker than what is already there
+ if(uFocus<.5){vec3 a=texture2D(tW,vUv+vec2(uTexel.x,0.)).rgb,b=texture2D(tW,vUv-vec2(uTexel.x,0.)).rgb,d=texture2D(tW,vUv+vec2(0.,uTexel.y)).rgb,e=texture2D(tW,vUv-vec2(0.,uTexel.y)).rgb;
+  w=clamp(w+(w*4.-a-b-d-e)*.18,min(w,min(min(a,b),min(d,e))),max(w,max(max(a,b),max(d,e))));}
+ if(uFocus>0.)w=mix(w,texture2D(tBlur,vUv).rgb,smoothstep(0.,.5,uFocus));w*=1.-.60*uFocus;
  vec3 r=texture2D(tRays,vUv).rgb;w+=r*uRay*(1.-.55*uFocus);
  vec3 c=w*(1.-f.a)+f.rgb;vec3 b=texture2D(tBloom,vUv).rgb;c+=b*uBloom*mix(1.,.45,f.a*uFocus);
  c+=uFlashCol*uFlash*(1.2-.5*length(vUv-.5));
