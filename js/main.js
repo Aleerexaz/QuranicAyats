@@ -1,16 +1,18 @@
-import { SKIES, THRESHOLD } from './skies.js';
+import { SKIES, MORE, THRESHOLD } from './skies.js';
 import { Sound } from './audio.js';
 import { dress, screen, linesOf, resync } from './lines.js';
-import { Dawn } from './dawn.js';
+import { Title } from './title.js';
 const gsap = window.gsap, $ = i => document.getElementById(i), body = document.body, clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const touch = matchMedia('(pointer:coarse)').matches;
 const lite = touch || Math.min(screen.width, screen.height) < 700 || (navigator.hardwareConcurrency || 8) < 4;
-const sound = new Sound(); let R = null, S = null, AY = [], today, cur = null, sky = 0, sel = -1, tl = null;
+const sound = new Sound(); let R = null, S = null, AY = [], today = null, ready = null, cur = null, sky = 0, sel = -1, tl = null;
 const view = v => { body.dataset.view = v; $('letter').hidden = v !== 'letter' && v !== 'busy-letter'; $('skies').hidden = v !== 'skies'; screen(v); };
-// what the visitor saved, and every ayah they have opened with the day they opened it. Both stay on the device until there is a database
+// what the visitor saved. It stays on the device until there is a database
 const shelf = key => ({ get() { try { return JSON.parse(localStorage.getItem(key) || '[]'); } catch { return []; } }, set(v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { } } });
-const store = shelf('nur-kept'), past = shelf('nur-opened');
-const themeOf = a => SKIES.findIndex(s => s.id === a.theme), refOf = a => `${a.s}:${a.from}${a.to > a.from ? '–' + a.to : ''}`;
+const store = shelf('letters-saved');
+const themeOf = a => Math.max(0, SKIES.findIndex(s => s.id === a.theme)), skyOf = a => [...SKIES, ...MORE].find(s => s.id === a?.theme) || SKIES[0];
+// 2:155–157 for ayat that follow one another, 2:115, 117 for ayat that do not
+const refOf = a => `${a.s}:` + a.verses.map(v => v.n).reduce((l, n) => { const r = l.at(-1); if (r && n === r[1] + 1) r[1] = n; else l.push([n, n]); return l; }, []).map(([f, t]) => t > f ? `${f}–${t}` : f).join(', ');
 const arNum = n => String(n).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]);
 
 /* ---------- arrival ---------- */
@@ -18,26 +20,31 @@ const IMG = ['shamsaA', 'shamsaB', 'shamsaC', 'shamsaD', 'body', 'flap', 'liner'
 async function boot() {
   // the graphics chip takes a while to wake, so it is asked first and the scene is built on it once everything has arrived
   const gl = $('realm').getContext('webgl2', { alpha: true, depth: false, stencil: false, antialias: false, powerPreference: 'high-performance' });
-  view('boot'); const dawn = new Dawn($('dawn'), SKIES[0].ar); let done = 0; const total = IMG.length + 4, tick = () => dawn.to(++done / total);
+  view('boot'); const title = new Title($('title')); let done = 0; const total = IMG.length + 4, tick = () => title.to(++done / total);
   const img = {}; const one = n => new Promise((ok, no) => { const i = new Image(); i.onload = () => { img[n] = i; tick(); ok(); }; i.onerror = no; i.src = `img/${n}.webp`; });
-  const data = fetch('data/ayat.json').then(r => r.json()).then(d => { AY = d; tick(); });
-  const fonts = Promise.all([document.fonts.load('40px Hafs', 'ٱللَّهُ'), document.fonts.load('40px SurahNames', '001'), document.fonts.load('40px Ruqaa', 'نور'), document.fonts.load('18px Albert'), document.fonts.load('18px Albert', 'ū'), document.fonts.load('500 16px Messiri'), document.fonts.load('600 18px Messiri')]).then(tick, tick);
-  try { await data; } catch { $('dawn').querySelector('p').textContent = 'The letters could not be reached. Please reload.'; return; }
+  const data = fetch('data/ayat.json').then(r => r.json()).then(d => { AY = d.sort((a, b) => a.day < b.day ? -1 : 1); tick(); });
+  const fonts = Promise.all([document.fonts.load('40px Hafs', 'ٱللَّهُ'), document.fonts.load('40px SurahNames', '001'), document.fonts.load('18px Albert'), document.fonts.load('18px Albert', 'ā'), document.fonts.load('500 16px Messiri'), document.fonts.load('600 18px Messiri')]).then(tick, tick);
+  try { await data; } catch { $('title').querySelector('.note').textContent = 'The letters could not be reached. Please reload.'; return; }
   newDay();
   try { if (!gl) throw 0; const [{ Realm }] = await Promise.all([import('./realm.js'), ...IMG.map(one), fonts]); R = new Realm($('realm'), img, { lite }); S = R.s; await R.warm(); tick(); }
   catch (e) { console.warn('Showing the plain letters:', e?.message || e); body.classList.add('flat'); R = null; S = {}; }
   if (R) { R.setMood(THRESHOLD); S.sunDraw = 0; S.envFade = 0; S.sunLit = .2; }
-  keptCount(); buildThemes(); dress(); await dawn.done(); if (R) loop(); body.classList.add('lit'); view('gate'); window.nur = { get R() { return R; }, get S() { return S; }, AY, open, enter, leave, skies: toSkies, close, choose, setSky, get tl() { return tl; } };
+  keptCount(); buildThemes(); dress(); await title.done(); if (R) loop(); body.classList.add('lit'); view('gate'); window.site = { get R() { return R; }, get S() { return S; }, AY, open, present, enter, leave, skies: toSkies, close, choose, setSky, get tl() { return tl; } };
 }
-// one ayah a day, the same one for everybody. A page left open overnight wakes to the new one
-let dayKey = ''; const keyOf = d => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
-function newDay() { const n = new Date(), k = keyOf(n); if (k === dayKey || !AY.length) return; dayKey = k; const day = Math.floor(Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()) / 864e5); today = AY[(day * 27 + 5) % AY.length]; [$('d1').textContent, $('d2').textContent] = dateLine(n); }
-const mayOpen = a => a === today || past.get().some(o => o.id === a.id) || store.get().includes(a.id);
-function remember(a) { if (a === today) past.set([{ id: a.id, day: dayKey }, ...past.get().filter(o => o.day !== dayKey)]); }
-function dateLine(d) {
-  const g = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).format(d); let h = '';
-  try { const p = Object.fromEntries(new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'numeric', year: 'numeric' }).formatToParts(d).map(x => [x.type, x.value])); const M = ['Muharram', 'Safar', 'Rabi al-Awwal', 'Rabi al-Thani', 'Jumada al-Ula', 'Jumada al-Akhirah', 'Rajab', 'Shaban', 'Ramadan', 'Shawwal', 'Dhu al-Qadah', 'Dhu al-Hijjah'][p.month - 1]; if (M) h = `${p.day} ${M} ${p.year}`; } catch { }
-  return [g, h];
+// Every letter in ayat.json has its own day, and the visitor's own calendar decides which one is today's. A day without a letter says so.
+let dayKey = ''; const keyOf = d => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-'), dateOf = k => new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(k + 'T12:00'));
+function newDay() {
+  const k = keyOf(new Date()); if (k === dayKey || !AY.length) return; dayKey = k; const was = today;
+  today = AY.find(a => a.day === k) || null;
+  if (!ready || ready === was) ready = today; stageUi();
+}
+const passed = () => AY.filter(a => a.day < dayKey), mayOpen = a => a === today || a.day < dayKey;
+const label = (b, t) => { [...b.childNodes].find(n => n.nodeType === 3).data = t; };
+// the words around the envelope belong to the letter that is in it
+function stageUi() {
+  const old = ready && ready !== today; $('d1').textContent = dateOf(old ? ready.day : dayKey); $('to-today').hidden = !old; $('open').hidden = $('env-hit').hidden = !ready; $('wait').hidden = !!ready;
+  if (!ready) { const next = AY.find(a => a.day > dayKey); $('wait').textContent = next ? `There is no letter for today.\nThe ${next === AY[0] ? 'first' : 'next'} one opens on ${dateOf(next.day).replaceAll(' ', '\u00a0')}.` : 'There is no letter for today yet.'; }
+  const t = old ? 'Open this ayah' : 'Open the ayah of the day'; label($('open'), t); $('env-hit').setAttribute('aria-label', t);
 }
 
 /* ---------- the clock ---------- */
@@ -45,8 +52,8 @@ gsap.ticker.lagSmoothing(90, 45); // a late frame slows the scene for an instant
 let last = 0, lastRect = '';
 function loop() {
   gsap.ticker.add(() => { const n = performance.now(), raw = n - last, dt = Math.min(.034, raw / 1000 || .016); last = n; if (document.hidden) return;
-    R.u.uVoice.value = sound.tick(dt); R.moving = !!tl?.isActive(); R.frame(window.nurStep ?? dt); place(); if (sound.el && sound.reciting) linesOf($('listen')).hold(clamp(sound.el.currentTime / (sound.el.duration || 1)));
-    if (!window.nurFixed) pace(raw); });
+    R.u.uVoice.value = sound.tick(dt); R.moving = !!tl?.isActive(); R.frame(window.siteStep ?? dt); place(); if (sound.el && sound.reciting) linesOf($('listen')).hold(clamp(sound.el.currentTime / (sound.el.duration || 1)));
+    if (!window.siteFixed) pace(raw); });
 }
 // hold a steady frame rate by drawing the scenery a little finer or coarser. Going up waits for a quiet moment, so nothing shifts mid-flight
 let sum = 0, count = 0, quiet = 0, late = 0, patience = 4, before = null, from = 0; // from: a graphics chip needs a moment to wake, so the first seconds do not count
@@ -71,10 +78,10 @@ const LONG = 18.1, way = () => [['doorGlow', 1, 1.8, 0, 4.4], ['bloom', .15, .18
 let muted = false;
 function enter() {
   if (body.dataset.view !== 'gate') return; if (!muted) { sound.start(); sound.ambient(true, 4); } soundUi(); newDay();
-  view('passing'); const wanted = AY.find(a => '#' + a.id === location.hash && mayOpen(a)); if (!R) return wanted ? open(wanted) : view('stage');
+  view('passing'); const wanted = AY.find(a => '#' + a.id === location.hash && mayOpen(a)); ready = wanted || today; stageUi(); if (!R) return wanted ? open(wanted) : view('stage');
   sound.gate(); T(); tl.set(S, { envFade: 1, envY: -4.4, envRY: -.34 }, 10.6); for (const [k, , to, at, d] of way()) tl.to(S, { [k]: to, duration: d, ease: 'sine.inOut' }, at);
   tl.add(() => R.dropAt(0, .1, 1.5), 11.8).add(() => R.dropAt(0, .2, 1), 14).add(() => wanted ? open(wanted) : view('stage'), 16.6).fromTo(S, { sheen: -1.2 }, { sheen: 1.4, duration: 4.2, ease: 'sine.inOut' }, 16.4);
-  mood(SKIES[themeOf(wanted || today)], 10, 3.6);
+  mood(skyOf(ready), 10, 3.6);
 }
 // back out: the envelope sinks, the camera draws away over the water, and the doors close behind it
 function leave() {
@@ -83,16 +90,26 @@ function leave() {
     .add(() => { view('gate'); $('enter').focus({ preventScroll: true }); }, LONG - 1.4);
   mood(THRESHOLD, 10, LONG - 13.6);
 }
+// another day's letter, or a day without one: this envelope goes back into the water, the sky changes, and the next one rises
+function present(a) {
+  if (body.dataset.view !== 'stage') return; if (a === ready) { if (R) gsap.fromTo(S, { sheen: -1.2 }, { sheen: 1.4, duration: 3, ease: 'sine.inOut' }); return; } ready = a; if (!R) return stageUi();
+  view('passing'); sound.sweep(); T(); tl.to(S, { envY: -4.4, envRY: .26, duration: 3.2, ease: 'sine.inOut' }, 0).add(() => R.dropAt(0, .1, 1.4), 1.5).add(stageUi, 2.4).set(S, { envRY: -.34 }, 3.3).add(() => R.dropAt(0, .1, 1.5), 4.1)
+    .to(S, { envY: 0, duration: 4.2, ease: 'sine.inOut' }, 3.4).to(S, { envRY: 0, duration: 4.6, ease: 'sine.inOut' }, 3.4).fromTo(S, { sheen: -1.2 }, { sheen: 1.4, duration: 3.6, ease: 'sine.inOut' }, 6.4).add(() => view('stage'), 6.6);
+  mood(skyOf(a), 5.8, .4);
+}
 // now and then a band of light crosses the envelope
 setInterval(() => { if (R && body.dataset.view === 'stage' && !document.hidden) { gsap.fromTo(S, { sheen: -1.2 }, { sheen: 1.4, duration: 4.6, ease: 'sine.inOut' }); R.dropAt((Math.random() - .5) * 3, Math.random() * 2, .6); } }, 12000);
 
 /* ---------- letters ---------- */
+// what stands under a heading: paragraphs, numbered when the letter holds several ayat. A heading with nothing to say is not shown
+function part(id, list, many) { const box = $(id); box.closest('section').hidden = !list; box.replaceChildren(...(list || []).map(v => { const p = document.createElement('p'); if (many && v.n) { const s = document.createElement('sup'); s.textContent = v.n; p.append(s); } p.append(v.t ?? v); return p; })); }
+const byline = a => `Translation ${/^based/.test(a.by) ? '' : 'by '}${a.by}`;
 function fill(a) {
-  cur = a; remember(a); $('surah').textContent = String(a.s).padStart(3, '0'); $('surah').setAttribute('aria-label', 'Surah ' + a.surah);
+  cur = a; $('surah').textContent = String(a.s).padStart(3, '0'); $('surah').setAttribute('aria-label', 'Surah ' + a.surah);
   const p = $('ayah'); p.textContent = ''; a.verses.forEach(v => { for (const w of v.ar.split(/\s+/)) { if (!w) continue; const s = document.createElement('span'); s.textContent = w; p.append(s, ' '); } const e = document.createElement('span'); e.textContent = arNum(v.n); e.className = 'end'; p.append(e, ' '); });
   $('ref').textContent = `${a.surah} ${refOf(a)}`; const many = a.verses.length > 1; const tr = $('tr'); tr.textContent = ''; for (const v of a.verses) { if (many) { const s = document.createElement('sup'); s.textContent = v.n; tr.append(s); } tr.append(v.en + ' '); }
-  const t = $('taf'); t.textContent = ''; for (const v of a.tafsir) { const q = document.createElement('p'); if (a.tafsir.length > 1) { const s = document.createElement('sup'); s.textContent = v.n; q.append(s); } q.append(v.t); t.append(q); }
-  $('ibn').href = `https://quran.com/${a.s}:${a.from}/tafsirs/en-tafisr-ibn-kathir`; $('scroll').scrollTop = 0; $('ayah-box').scrollTop = 0; sound.load(`audio/${a.id}.mp3`); listenUi(false); keepUi();
+  $('scroll').classList.toggle('brief', !a.tafsir && !a.mine); part('taf', a.tafsir, many); part('mine', a.mine); $('src').textContent = `${byline(a)}.${a.tafsirBy === 'mukhtasar' ? ' Tafseer from Al-Mukhtasar in Interpreting the Noble Quran by the Tafsir Center for Quranic Studies, QuranEnc.com, version of 23 June 2025.' : ''} Recitation by Mishary Rashid Alafasy.`;
+  $('ibn').href = `https://quran.com/${a.s}:${a.verses[0].n}/tafsirs/en-tafisr-ibn-kathir`; $('scroll').scrollTop = 0; $('ayah-box').scrollTop = 0; sound.load(`audio/${a.id}.mp3`); listenUi(false); keepUi();
 }
 function layout() { // one rectangle in px, shared by the 3D pages and the text above them
   const W = innerWidth, H = innerHeight, stack = W / H < 1.05 || (W < 860 && H > 560), len = cur ? cur.verses.reduce((n, v) => n + v.ar.length, 0) : 100, low = H < 480, foot = W < 620 ? 88 : low ? 56 : 92; const g = { stack };
@@ -124,9 +141,9 @@ function write(at) {
     .to('#ref', { opacity: 1, duration: 1.6, ease: 'sine.inOut' }, at + 4.6).to(S, { sparkOut: 1, duration: 4, ease: 'sine.in' }, at + 5.2).set(S, { sparkOn: 0 }, at + 9.3);
 }
 function open(a, fromSky) {
-  fill(a); view('busy-letter'); layout(); try { if (location.hash !== '#' + a.id) history.replaceState(null, '', '#' + a.id); } catch { }
+  ready = a; stageUi(); fill(a); view('busy-letter'); layout(); try { if (location.hash !== '#' + a.id) history.replaceState(null, '', '#' + a.id); } catch { }
   gsap.set([...INK, ...words()], { opacity: 0 }); if (!R) { view('letter'); gsap.to([...INK, ...words()], { opacity: 1, duration: .8 }); return; }
-  aim(); T(); const m = SKIES[themeOf(a)]; Object.assign(S, { sparkP: 0, sparkOut: 0, burst: 0, rise: 0, fly: 0, turn: 0, spin: 0, page: 0, burn: 0, hot: 0, flap: 0, curl: 0, open: 0, envFade: 1, sparkOn: 0 });
+  aim(); T(); const m = skyOf(a); Object.assign(S, { sparkP: 0, sparkOut: 0, burst: 0, rise: 0, fly: 0, turn: 0, spin: 0, page: 0, burn: 0, hot: 0, flap: 0, curl: 0, open: 0, envFade: 1, sparkOn: 0 });
   if (!fromSky) mood(m, 6, 0);
   // the seal warms and gives way to light
   tl.to(S, { hot: 1, glow: 1.15, duration: 2.4, ease: 'sine.inOut' }, 0).to(S, { envS: 1.07, z: R.stageZ - .8, duration: 5.6, ease: 'sine.inOut' }, 0).fromTo(S, { sheen: -1.2 }, { sheen: 1.4, duration: 3, ease: 'sine.inOut' }, 0)
@@ -154,7 +171,7 @@ function close(then) {
 function turnTo(a) {
   if (!R) return open(a); if (body.dataset.view !== 'letter') return; sound.stop(); listenUi(false); view('busy-letter'); T(); gsap.killTweensOf([...INK, ...words()]); const swap = 3.6;
   tl.to([...INK, '#ayah'], { opacity: 0, duration: 1.1, ease: 'sine.inOut' }, 0).to(S, { sparkOut: 1, duration: 1 }, 0).set(S, { sparkOn: 0 }, 1).add(() => sound.paper(), .7).to(S, { turn: 0, duration: 2.6, ease: 'sine.inOut' }, .6).to(S, { spin: 1, duration: 4.8, ease: 'sine.inOut' }, 1.9).add(() => sound.sweep(), 2.4);
-  mood(SKIES[themeOf(a)], 5, 1.2);
+  ready = a; stageUi(); mood(skyOf(a), 5, 1.2);
   tl.add(() => { const was = { ...R.pg }; fill(a); try { history.replaceState(null, '', '#' + a.id); } catch { } const now = layout(); gsap.set([...INK, ...words()], { opacity: 0 }); gsap.set('#ayah', { opacity: 1 }); aim(); R.sparkMat.uniforms.uFrom.value.set(0, 0, -R.rd).applyMatrix4(R.cam.matrixWorld); R.pg = was; gsap.to(was, { x: now.x, y: now.y, w: now.w, h: now.h, split: now.split, tile: now.tile, crown: now.crown, duration: 1.2, ease: 'sine.inOut' });
     write(swap + 2.6); }, swap)
     .fromTo(S, { burst: 0 }, { burst: 1, duration: 3.4, ease: 'sine.out' }, swap + 1.4).set(S, { sparkOn: 1, sparkP: 0, sparkOut: 0 }, swap + 1.4)
@@ -164,18 +181,16 @@ function turnTo(a) {
 /* ---------- listening, keeping, copying ---------- */
 function listenUi(on) { const b = $('listen'); b.classList.toggle('playing', on); if (!on && !(sound.el?.currentTime > 0 && !sound.el.ended)) linesOf(b)?.free(); b.querySelector('span').textContent = on ? 'Pause' : 'Listen'; }
 $('listen').onclick = async () => { if (sound.reciting) { sound.pause(); return listenUi(false); } try { listenUi(true); await sound.play(() => { listenUi(false); }); } catch (e) { sound.reciting = false; listenUi(false); toast('The recitation could not play. Please try again.'); } };
-const keepUi = () => { const k = store.get().includes(cur?.id), b = $('keep'); b.setAttribute('aria-pressed', k); b.querySelector('span').textContent = k ? 'Saved' : 'Save'; }, keptCount = () => { const n = store.get().length; $('kept-n').textContent = n || ''; };
+const kept = () => store.get().map(i => AY.find(a => a.id === i)).filter(a => a && mayOpen(a));
+const keepUi = () => { const k = store.get().includes(cur?.id), b = $('keep'); b.setAttribute('aria-pressed', k); b.querySelector('span').textContent = k ? 'Saved' : 'Save'; }, keptCount = () => { const n = kept().length; $('kept-n').textContent = n || ''; };
 $('keep').onclick = () => { let k = store.get(); const had = k.includes(cur.id); k = had ? k.filter(i => i !== cur.id) : [cur.id, ...k]; store.set(k); keepUi(); keptCount(); toast(had ? 'Removed from saved' : 'Saved on this device'); };
-$('copy').onclick = async () => { const t = `${cur.verses.map(v => v.ar + ' ﴿' + arNum(v.n) + '﴾').join(' ')}\n\n${cur.verses.map(v => v.en).join(' ')}\n\nQuran ${refOf(cur)} (${cur.surah}), Saheeh International`; try { await navigator.clipboard.writeText(t); toast('Ayah and translation copied'); } catch { toast('Copying is blocked here. You can select the text instead.'); } };
+$('copy').onclick = async () => { const t = `${cur.verses.map(v => v.ar + ' ﴿' + arNum(v.n) + '﴾').join(' ')}\n\n${cur.verses.map(v => v.en).join(' ')}\n\nQuran ${refOf(cur)} (${cur.surah}). ${byline(cur)}`; try { await navigator.clipboard.writeText(t); toast('Ayah and translation copied'); } catch { toast('Copying is blocked here. You can select the text instead.'); } };
 let tt; const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 2400); };
-// one row of a panel: the ayah, when it was opened if that is known, and its first words
-function row(a, note, extra) { const li = document.createElement('li'), b = document.createElement('button'), n = document.createElement('b'), i = document.createElement('i'), s = document.createElement('span'); n.textContent = `${a.surah} ${refOf(a)}`; if (note) { const w = document.createElement('em'); w.textContent = note; n.append(w); } i.textContent = a.verses[0].ar; i.lang = 'ar'; s.textContent = a.verses[0].en; b.append(n, i, s); b.onclick = () => { li.closest('dialog').close(); go(a); }; li.append(b, ...(extra ? [extra] : [])); return li; }
-function keptList() { const k = store.get().map(i => AY.find(a => a.id === i)).filter(Boolean); $('kept-empty').hidden = k.length > 0; $('kept-list').replaceChildren(...k.map(a => { const x = document.createElement('button'); x.className = 'rm'; x.setAttribute('aria-label', `Remove ${a.surah} ${refOf(a)}`); x.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'; x.onclick = () => { store.set(store.get().filter(q => q !== a.id)); keptCount(); keptList(); }; return row(a, '', x); })); }
-function pastList() {
-  const y = new Date(); y.setDate(y.getDate() - 1); const when = k => k === dayKey ? 'Today' : k === keyOf(y) ? 'Yesterday' : dateLine(new Date(k + 'T12:00'))[0];
-  const rows = past.get().map(o => [AY.find(a => a.id === o.id), when(o.day)]).filter(o => o[0]); $('past-empty').hidden = rows.length > 0; $('past-list').replaceChildren(...rows.map(([a, w]) => row(a, w)));
-}
-const go = a => { const v = body.dataset.view; if (v === 'skies') fall(a, null); else if (v === 'letter') turnTo(a); else if (v === 'stage') open(a); };
+// one row of a panel: the ayah, its day, and its first words
+function row(a, extra) { const li = document.createElement('li'), b = document.createElement('button'), n = document.createElement('b'), w = document.createElement('em'), i = document.createElement('i'), s = document.createElement('span'); n.textContent = `${a.surah} ${refOf(a)}`; w.textContent = dateOf(a.day); n.append(w); i.textContent = a.verses[0].ar; i.lang = 'ar'; s.textContent = a.verses[0].en; b.append(n, i, s); b.onclick = () => { li.closest('dialog').close(); go(a); }; li.append(b, ...(extra ? [extra] : [])); return li; }
+function keptList() { const k = kept(); $('kept-empty').hidden = k.length > 0; $('kept-list').replaceChildren(...k.map(a => { const x = document.createElement('button'); x.className = 'rm'; x.setAttribute('aria-label', `Remove ${a.surah} ${refOf(a)}`); x.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'; x.onclick = () => { store.set(store.get().filter(q => q !== a.id)); keptCount(); keptList(); }; return row(a, x); })); }
+function pastList() { const p = passed().reverse(); $('past-empty').hidden = p.length > 0; $('past-list').replaceChildren(...p.map(a => row(a))); } // every day that has gone by, the latest first
+const go = a => { const v = body.dataset.view; if (v === 'skies') fall(a, null); else if (v === 'letter') turnTo(a); else if (v === 'stage') present(a); };
 
 /* ---------- eight skies ---------- */
 function buildThemes() { $('themes').innerHTML = SKIES.map((s, i) => `<button role="tab" id="sky-${s.id}" data-lines data-i="${i}">${s.name}</button>`).join(''); $('themes').onclick = e => { const b = e.target.closest('button'); if (b) setSky(+b.dataset.i); }; $('nodes').innerHTML = Array.from({ length: 8 }, (_, i) => `<button id="star-${i}" data-i="${i}" aria-pressed="false"><span></span></button>`).join(''); for (const b of $('nodes').children) { b.onclick = () => { if (sel === +b.dataset.i && b.dataset.armed) return fall(starAyah(sel), sel); choose(+b.dataset.i); b.dataset.armed = 1; }; b.onpointerenter = e => { if (e.pointerType === 'mouse') choose(+b.dataset.i); }; b.onfocus = () => { if (b.matches(':focus-visible')) choose(+b.dataset.i); }; } }
@@ -201,14 +216,14 @@ function toSkies() {
 }
 function leaveSkies() { if (!R) return view('stage'); view('passing'); sound.sweep(); T(); tl.to(S, { chartI: 0, duration: 1.2, ease: 'sine.inOut' }, 0).to(S, { pitch: 0, duration: 3.8, ease: 'sine.inOut' }, .2).to(S, { envFade: 1, duration: 1.6, ease: 'sine.inOut' }, 1.7).add(() => view('stage'), 3.3); choose(-1); }
 function fall(a, i) { // the chosen star comes down and becomes the letter
-  if (!R) return open(a); view('passing'); const b = i == null ? { x: innerWidth / 2, y: innerHeight * .2 } : { x: parseFloat($('nodes').children[i].style.left), y: parseFloat($('nodes').children[i].style.top) }; R.cometA = b; S.sel = -9; T(); sound.sweep(); const m = SKIES[themeOf(a)]; if (R.mood !== m) mood(m, 3.6, 0);
+  if (!R) return open(a); view('passing'); const b = i == null ? { x: innerWidth / 2, y: innerHeight * .2 } : { x: parseFloat($('nodes').children[i].style.left), y: parseFloat($('nodes').children[i].style.top) }; R.cometA = b; S.sel = -9; T(); sound.sweep(); const m = skyOf(a); if (R.mood !== m) mood(m, 3.6, 0);
   tl.to(S, { chartI: 0, duration: 1.4, ease: 'sine.inOut' }, .2).fromTo(S, { comet: 0 }, { comet: 1, duration: 4.4, ease: 'sine.inOut' }, 0).to(S, { pitch: 0, duration: 4, ease: 'sine.inOut' }, .3).to(S, { envFade: 1, duration: 1.8, ease: 'sine.inOut' }, 1.9).set(S, { comet: -1 }, 4.4).to(S, { flash: .12, duration: .5, ease: 'sine.inOut' }, 4.05).to(S, { flash: 0, duration: 1.8, ease: 'sine.inOut' }, 4.55).fromTo(S, { sheen: -1.2 }, { sheen: 1.4, duration: 2.4, ease: 'sine.inOut' }, 4.2).add(() => open(a, true), 5.0);
 }
 
 /* ---------- controls ---------- */
 function soundUi() { $('sound').setAttribute('aria-pressed', sound.on); }
 $('enter').onclick = enter;
-$('open').onclick = $('env-hit').onclick = () => { if (body.dataset.view === 'stage') { newDay(); open(today); } }; $('previous').onclick = () => { newDay(); pastList(); $('past').showModal(); };
+$('open').onclick = $('env-hit').onclick = () => { if (body.dataset.view === 'stage') { newDay(); if (ready) open(ready); } }; $('to-today').onclick = () => present(today); $('previous').onclick = () => { newDay(); pastList(); $('past').showModal(); };
 $('close').onclick = () => close();
 $('skip').onclick = () => { if (tl?.isActive()) gsap.to(tl, { timeScale: 9, duration: .5, ease: 'sine.in' }); };
 $('sound').onclick = () => { sound.start(); sound.ambient(!sound.on, 1.4); muted = !sound.on; soundUi(); };
@@ -221,5 +236,7 @@ $('realm').addEventListener('pointerdown', e => { R?.pointer(e.clientX, e.client
 let sx = 0; $('realm').addEventListener('touchstart', e => sx = e.touches[0].clientX, { passive: true }); $('realm').addEventListener('touchend', e => { const d = e.changedTouches[0].clientX - sx; if (body.dataset.view === 'skies' && Math.abs(d) > 60) setSky(sky + (d < 0 ? 1 : -1)); }, { passive: true });
 let rz; addEventListener('resize', () => { R?.resize(); clearTimeout(rz); rz = setTimeout(() => { if (cur) layout(); if (!$('skies').hidden) { setSky(sky, true); } if (R && body.dataset.view === 'stage') S.z = R.stageZ; }, 80); });
 addEventListener('hashchange', () => { const a = AY.find(q => '#' + q.id === location.hash); if (a && a !== cur && mayOpen(a)) go(a); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && body.dataset.view === 'stage') newDay(); });
+// the moment the date changes, the new day's letter takes the place of the old one, without a reload
+function watch() { if (document.hidden || body.dataset.view !== 'stage' || keyOf(new Date()) === dayKey) return; const was = ready; newDay(); if ($('past').open) pastList(); if (ready !== was) { const a = ready; ready = was; present(a); } }
+setInterval(watch, 1000); document.addEventListener('visibilitychange', watch);
 boot();

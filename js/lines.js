@@ -1,12 +1,12 @@
 // The buttons carry a girih, the woven star lattice of Samarkand (and of the doors at the gate), in fine grey line on white.
 // On hover, light enters at both ends and travels along the lines from joint to joint, the way a pen would: some threads run
 // ahead, others weave in behind them, until the two sides meet in the middle. Only the lines ever change.
-const { gsap } = window, TAU = Math.PI * 2, rad = d => d * Math.PI / 180; export const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const { gsap } = window, TAU = Math.PI * 2, rad = d => d * Math.PI / 180; const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 
 /* ---- the pattern ---- */
-export const polygon = (cx, cy, n, e, rot) => { const r = e / 2 / Math.sin(Math.PI / n); return Array.from({ length: n }, (_, i) => { const a = rad(rot + i * 360 / n); return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; }); };
+const polygon = (cx, cy, n, e, rot) => { const r = e / 2 / Math.sin(Math.PI / n); return Array.from({ length: n }, (_, i) => { const a = rad(rot + i * 360 / n); return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; }); };
 // Every edge of a tile is crossed at its midpoint by two lines at one angle; inside the tile they run on until they reach another edge.
-export function strands(pts, angle) {
+function strands(pts, angle) {
   const n = pts.length, mid = pts.map((p, i) => { const q = pts[(i + 1) % n]; return [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, Math.atan2(q[1] - p[1], q[0] - p[0])]; }), k = angle * n / 180, xy = m => [m[0], m[1]];
   if (Number.isInteger(k)) return mid.map((a, i) => [xy(a), xy(mid[(i + k) % n])]);
   return mid.map((a, i) => { const b = mid[(i + 1) % n], u = a[2] + rad(angle), v = b[2] + rad(180 - angle), c = [Math.cos(u), Math.sin(u)], d = [Math.cos(v), Math.sin(v)], t = ((b[0] - a[0]) * -d[1] + d[0] * (b[1] - a[1])) / (c[0] * -d[1] + d[0] * c[1]); return [xy(a), [a[0] + c[0] * t, a[1] + c[1] * t], xy(b)]; });
@@ -20,7 +20,7 @@ function lattice(W, H, one) {
 }
 // When does the light reach each joint? It enters round the outer side of both ends. Every line has a pace of its own (v), the same on
 // both sides, which is what lets some threads run ahead.
-export const chance = (x, y) => { const v = Math.sin(Math.round(x) * 12.9898 + Math.round(y) * 78.233) * 43758.5453; return v - Math.floor(v); };
+const chance = (x, y) => { const v = Math.sin(Math.round(x) * 12.9898 + Math.round(y) * 78.233) * 43758.5453; return v - Math.floor(v); };
 function timing({ out, ends, reach }, W, H, single) {
   const key = p => Math.round(p[0] * 2) + ',' + Math.round(p[1] * 2), J = new Map(), joint = p => { const k = key(p); if (!J.has(k)) J.set(k, { x: p[0], y: p[1], t: Infinity, to: [] }); return J.get(k); };
   const S = out.map(pts => { let len = 0; const seg = pts.slice(1).map((p, i) => { const l = Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]); len += l; return l; }), a = joint(pts[0]), b = joint(pts.at(-1)), v = 1 / (.62 + 1.05 * chance(Math.min(a.x + b.x, 2 * W - a.x - b.x), Math.abs(a.y + b.y - H))), s = { pts, seg, len, a, b, v }; a.to.push([b, len / v]); b.to.push([a, len / v]); return s; });

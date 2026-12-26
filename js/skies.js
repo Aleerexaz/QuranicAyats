@@ -17,5 +17,14 @@ export const SKIES = [
   { id: 'gardens', ar: 'جنّات', name: 'Gardens', line: 'For longing',
     uZen: '#0b5868', uMid: '#66c4ac', uHor: '#ffd5b4', uSun: '#ffc768', uSea: '#07403f', uCBack: '#ffdca4', uCTop: '#ffd6da', uCLow: '#d5748a', stars: .15, veil: .6, k: { uHor: .66, uMid: .74, uCTop: .84 } },
 ];
+// three more, each made for one ayah: every colour at once, a rose dawn after a long night, and a clear morning
+export const MORE = [
+  { id: 'colour',
+    uZen: '#3a2f9e', uMid: '#1e9fc0', uHor: '#ff9f9a', uSun: '#ffb43e', uSea: '#1a2470', uCBack: '#ffc25c', uCTop: '#ff8fbe', uCLow: '#3f4fd0', stars: .25, veil: .3, k: { uHor: .6, uMid: .95, uCTop: .85 } },
+  { id: 'tidings',
+    uZen: '#0b1440', uMid: '#2b3f86', uHor: '#ff9f8a', uSun: '#ffb27a', uSea: '#070d2c', uCBack: '#ffab94', uCTop: '#7f8fd0', uCLow: '#2a2a66', stars: .6, veil: .6 },
+  { id: 'wholeness',
+    uZen: '#0f86a8', uMid: '#5fd6d0', uHor: '#fff3d0', uSun: '#ffe9a8', uSea: '#0a5468', uCBack: '#fff6dc', uCTop: '#f4ffff', uCLow: '#5fb8c0', stars: 0, veil: .2, k: { uHor: .5, uMid: .8, uCTop: .8, uCBack: .75 } },
+];
 // before dawn, outside the gate
 export const THRESHOLD = { uZen: '#050c26', uMid: '#173e63', uHor: '#d98a58', uSun: '#ffab52', uSea: '#040d1f', uCBack: '#ff9f63', uCTop: '#5d7fb2', uCLow: '#2c2a5c', stars: 1, veil: .7, k: { uHor: .75 } };

@@ -2,20 +2,19 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Nūr, letters of light</title>
-<meta name="claude:search" content="A Quran ayah of the day website set in a quiet 3D sky. A gold gate opens over a mirror sea, a sealed emerald envelope is opened, and a letter unfolds with the ayah in Uthmani calligraphy, its English translation, tafseer and recitation. Visitors can browse sixty-four ayat across eight themes and save favourites. Also: daily Quran verse, Islamic calligraphy, interactive mushaf card.">
+<title>Letters of Light</title>
+<meta name="claude:search" content="A Quran ayah of the day website set in a quiet 3D sky. A gold gate opens over a mirror sea, a sealed emerald envelope is opened, and a letter unfolds with the ayah in Uthmani calligraphy, its English translation, tafseer, a personal reflection and recitation. Each day has its own ayah under its own sky, and the days gone by can be opened again. Also: daily Quran verse, Islamic calligraphy, interactive mushaf card.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#060d1f">
 <link rel="preload" href="fonts/UthmanicHafs1Ver18.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/AlbertSans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/ElMessiri-600.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/ArefRuqaa.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="modulepreload" href="vendor/three.min.js"><link rel="modulepreload" href="js/realm.js"><link rel="modulepreload" href="js/glsl.js"><link rel="modulepreload" href="js/dawn.js">
+<link rel="modulepreload" href="vendor/three.min.js"><link rel="modulepreload" href="js/realm.js"><link rel="modulepreload" href="js/glsl.js"><link rel="modulepreload" href="js/title.js">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body data-view="boot">
 <canvas id="realm" aria-hidden="true"></canvas>
-<div id="dawn" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><canvas></canvas><p></p></div>
+<div id="title" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><p class="name">Letters of Light</p><p class="note"></p></div>
 
 <section id="gate" aria-label="Entrance">
   <p class="gate-ar" lang="ar" dir="rtl" id="gate-ar">ٱدۡخُلُوهَا بِسَلَٰمٍ ءَامِنِينَ</p>
@@ -34,10 +33,11 @@
 </header>
 
 <main>
-  <h1 class="sr">Nūr, an ayah of the Quran each day</h1>
+  <h1 class="sr">Letters of Light, an ayah of the Quran each day</h1>
   <button id="env-hit" aria-label="Open the ayah of the day"></button>
   <section id="stage" aria-label="Ayah of the day">
-    <p id="date"><span id="d1"></span><span id="d2"></span></p>
+    <p id="date"><span id="d1"></span><button id="to-today" hidden>Back to today</button></p>
+    <p id="wait" hidden></p>
     <button id="open" data-lines class="btn">Open the ayah of the day</button>
     <button id="previous" data-lines class="ghost">Open previous ayat</button>
   </section>
@@ -49,12 +49,12 @@
       <p class="ref" id="ref"></p>
     </div>
     <div class="page pearl" id="pearl">
-      <div class="scroll" id="scroll" tabindex="0" aria-label="Translation and tafseer">
+      <div class="scroll" id="scroll" tabindex="0" aria-label="Translation and notes">
         <h3>Translation</h3>
         <p class="tr" id="tr"></p>
-        <h3 class="next">Tafseer</h3>
-        <div class="taf" id="taf"></div>
-        <p class="src">Translation by Saheeh International. Tafseer from Al-Mukhtasar in Interpreting the Noble Quran.</p>
+        <section class="next"><h3>Tafseer</h3><div class="taf" id="taf"></div></section>
+        <section class="next"><h3>My Interpretation</h3><div class="taf" id="mine"></div></section>
+        <p class="src" id="src"></p>
         <a class="more" id="ibn" target="_blank" rel="noopener">Read Ibn Kathir on this ayah</a>
       </div>
     </div>
@@ -82,16 +82,16 @@
 </main>
 
 <dialog id="kept" aria-labelledby="kept-h"><form method="dialog"><button aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button></form><h2 id="kept-h">Saved ayat</h2><p id="kept-empty">Nothing saved yet. Open an ayah and choose Save, and it will stay here on this device.</p><ul id="kept-list" class="rows"></ul></dialog>
-<dialog id="past" aria-labelledby="past-h"><form method="dialog"><button aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button></form><h2 id="past-h">Previous ayat</h2><p id="past-empty">Nothing here yet. Each day has its own ayah, and every one you open will be kept here.</p><ul id="past-list" class="rows"></ul></dialog>
+<dialog id="past" aria-labelledby="past-h"><form method="dialog"><button aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button></form><h2 id="past-h">Previous ayat</h2><p id="past-empty">Nothing here yet. Each day has its own ayah, and once the day has passed it is kept here.</p><ul id="past-list" class="rows"></ul></dialog>
 <!-- The Themes and Sources buttons are resting for now. The theme chart (#skies) and this panel are kept for when they return. -->
 <dialog id="about" aria-labelledby="about-h"><form method="dialog"><button aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button></form><h2 id="about-h">Sources</h2>
   <dl><dt>Arabic text</dt><dd>Uthmani script, Hafs an Asim, set in the KFGQPC Uthmanic Hafs typeface of the King Fahd Quran Complex.</dd>
-  <dt>Translation</dt><dd>Saheeh International. Words in square brackets are the translators’ own clarifications.</dd>
-  <dt>Tafseer</dt><dd>Al-Mukhtasar in Interpreting the Noble Quran, Tafsir Center for Quranic Studies. Every ayah also links to Ibn Kathir for a longer reading.</dd>
-  <dt>Recitation</dt><dd>Saad al-Ghamidi.</dd>
+  <dt>Translation</dt><dd>Saheeh International and Abul A‘la Maududi, as credited in each letter. Words in brackets are the translators’ own clarifications.</dd>
+  <dt>Tafseer</dt><dd>Al-Mukhtasar in Interpreting the Noble Quran, Tafsir Center for Quranic Studies. From QuranEnc.com, version of 23 June 2025. Every ayah also links to Ibn Kathir for a longer reading.</dd>
+  <dt>Recitation</dt><dd>Mishary Rashid Alafasy.</dd>
   <dt>Scenery</dt><dd>Imagination and ornament. It is not a picture of Paradise, which no eye has seen.</dd></dl></dialog>
 <p id="toast" role="status"></p>
-<noscript><p class="nojs">Nūr needs JavaScript to open its letters.</p></noscript>
+<noscript><p class="nojs">Letters of Light needs JavaScript to open.</p></noscript>
 <script src="vendor/gsap.min.js"></script>
 <script type="module" src="js/main.js"></script>
 </body>
